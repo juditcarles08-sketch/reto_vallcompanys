@@ -77,6 +77,14 @@ class PedidoPiensoAgent:
     def set_llm_response(self, llm_response):
         self.chatGPTResponse = llm_response
 
+    @classmethod
+    def _is_reminder_request(cls, text):
+        normalized_text = cls._normalise_match_text(text)
+        return any(
+            keyword in normalized_text
+            for keyword in ("recordatorio", "alarma", "avisame", "recuerdame")
+        )
+
     def validateResponse(self):
         response = self.chatGPTResponse
 
@@ -122,7 +130,17 @@ class PedidoPiensoAgent:
             response["Message_voice"] = response["Message_text"]
         self.chatGPTResponse = response
 
-        if estado in self.EXIT_STATES or estado in self.INFO_STATES:
+        if estado in self.EXIT_STATES:
+            return
+
+        if self._is_reminder_request(self.userMessageText):
+            restore_state(
+                "Sigues en PedidoPienso. Para crear un recordatorio, di "
+                "«salir» y después pídelo."
+            )
+            return
+
+        if estado in self.INFO_STATES:
             return
 
         if not orders and estado in {"PP_CAPTURE", "PP_CONFIRM", "PP_CREATE"}:
@@ -294,7 +312,7 @@ class PedidoPiensoAgent:
 
         order_lines = pedido.get("Lineas")
         if not isinstance(order_lines, list) or not order_lines:
-            return False, "Indica al menos un pienso, sus kilos y el silo."
+            return False, "¿Qué tipo de pienso quieres pedir? Indica su nombre o código."
 
         kilos_by_silo = {}
         kilos_by_stage = {}
@@ -302,8 +320,11 @@ class PedidoPiensoAgent:
         for feed_group in order_lines:
             if not isinstance(feed_group, dict):
                 return False, "No he podido leer una línea del pedido. Revísala."
+            feed_input = feed_group.get("Pienso")
+            if not isinstance(feed_input, str) or not feed_input.strip():
+                return False, "¿Qué tipo de pienso quieres incluir? Indica su nombre o código."
             feed_matches = self._find_matches(
-                feed_group.get("Pienso"), feeds, ("Pienso", "Descripcion")
+                feed_input, feeds, ("Pienso", "Descripcion")
             )
             if len(feed_matches) != 1:
                 if feed_matches:
