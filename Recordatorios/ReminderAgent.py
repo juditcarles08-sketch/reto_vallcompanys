@@ -3,6 +3,8 @@ import re
 
 
 class ReminderAgent:
+    """Gestiona el ciclo conversacional y las acciones de recordatorios en Brain."""
+
     AGENT_NAME = "Recordatorios"
     EXIT_STATES = {"REM_EXIT"}
     INFO_STATES = {"REM_INFO_LIST"}
@@ -18,6 +20,7 @@ class ReminderAgent:
     VALID_TONES = {"tono1", "tono2", "tono3"}
 
     def __init__(self, payload, brain_api, logger=None):
+        """Carga el mensaje actual y recupera el estado previo de la conversación."""
         self.payload = payload or {}
         self.brain_api = brain_api
         self.logger = logger
@@ -32,6 +35,7 @@ class ReminderAgent:
         self.delete_conversation_requested = True
 
     def build_default_reminder(self):
+        """Crea un recordatorio vacío con el tono predeterminado."""
         return {
             "ReminderId": "",
             "Texto": "",
@@ -41,6 +45,7 @@ class ReminderAgent:
         }
 
     def build_default_state(self):
+        """Prepara el estado inicial cuando no hay conversación previa válida."""
         return {
             "ModelName": self.AGENT_NAME,
             "ModelParms": {
@@ -53,6 +58,7 @@ class ReminderAgent:
         }
 
     def load_previous_state(self):
+        """Reutiliza el estado anterior solo si pertenece al agente Recordatorios."""
         previous_state = self.payload.get("previous_state")
         if not isinstance(previous_state, dict):
             return self.build_default_state()
@@ -66,6 +72,7 @@ class ReminderAgent:
         self.chatGPTResponse = llm_response
 
     def validateResponse(self):
+        """Normaliza la propuesta del LLM y decide si falta información o confirmación."""
         if not isinstance(self.chatGPTResponse, dict):
             self.chatGPTResponse = self.build_default_state()
 
@@ -90,6 +97,7 @@ class ReminderAgent:
         if not isinstance(reminder, dict):
             reminder = {}
 
+        # Combina los datos previos con los cambios del turno actual para no perderlos.
         normalized = previous_reminder.copy()
         normalized.update({
             key: reminder[key]
@@ -109,6 +117,26 @@ class ReminderAgent:
         model_parms["Estado"] = state
         model_parms["Validado"] = "No"
 
+        previous_params = (
+            self.prevState.get("ModelParms", {})
+            if isinstance(self.prevState, dict)
+            else {}
+        )
+        if not isinstance(previous_params, dict):
+            previous_params = {}
+        # Acepta una corrección de hora dentro de una confirmación afirmativa
+        # sin pedir al usuario que confirme el resumen una segunda vez.
+        if (
+            previous_params.get("Estado") == "REM_CONFIRM"
+            and re.search(r"\b(?:si|sí)\b", self.userMessageText, re.IGNORECASE)
+            and re.search(r"\b(?:pero|cambi[a-z]*|pon[a-z]*|ajust[a-z]*)\b", self.userMessageText, re.IGNORECASE)
+        ):
+            corrected_time = self.extract_corrected_time(self.userMessageText)
+            if corrected_time:
+                normalized["Hora"] = corrected_time
+                model_parms["Estado"] = "REM_CREATE"
+                state = "REM_CREATE"
+
         if state == "REM_EXIT":
             self.set_message(
                 "De acuerdo. Hemos salido del agente Recordatorios.",
@@ -127,6 +155,7 @@ class ReminderAgent:
                     )
             return
 
+        # El estado "Validado" del LLM no es de confianza: se recalcula aquí.
         if state in {"REM_CAPTURE", "REM_CONFIRM", "REM_CREATE"}:
             result = self.validateReminder(normalized)
             if not result["valid"]:
@@ -172,6 +201,7 @@ class ReminderAgent:
                 )
 
     def processResponse(self):
+        """Ejecuta la acción correspondiente al estado ya validado."""
         model_parms = self.chatGPTResponse.get("ModelParms")
         if not isinstance(model_parms, dict):
             self.chatGPTResponse = self.build_default_state()
@@ -188,6 +218,7 @@ class ReminderAgent:
             self.handle_cancel_state()
             return
         if state == "REM_CREATE":
+            # La creación queda bloqueada si la validación previa no fue satisfactoria.
             if model_parms.get("Validado") != "Si":
                 model_parms["Estado"] = "REM_CAPTURE"
                 self.set_message(
@@ -204,6 +235,7 @@ class ReminderAgent:
             self.createReminder(reminder)
 
     def validateReminder(self, reminder):
+        """Comprueba fecha y hora reales, futuro y tono; devuelve la fecha normalizada."""
         if not isinstance(reminder, dict):
             return {
                 "valid": False,
@@ -271,7 +303,26 @@ class ReminderAgent:
     def _validation_error(self, message):
         return {"valid": False, "message": message, "voice": message}
 
+    def extract_corrected_time(self, text):
+        """Extrae una hora de frases afirmativas como «sí, pero a las 11»."""
+        match = re.search(
+            r"\b(?:a\s+las|las)\s*(\d{1,2})(?:[:.]([0-5]\d))?\b",
+            text or "",
+            re.IGNORECASE,
+        )
+        if not match:
+            match = re.search(r"\b(\d{1,2}):([0-5]\d)\b", text or "")
+        if not match:
+            return ""
+
+        hour = int(match.group(1))
+        minutes = int(match.group(2) or 0)
+        if hour > 23:
+            return ""
+        return f"{hour:02d}:{minutes:02d}"
+
     def handle_info_state(self):
+        """Consulta los recordatorios activos y prepara un resumen para el usuario."""
         model_parms = self.chatGPTResponse["ModelParms"]
         model_parms["Validado"] = "No"
         model_parms["Estado"] = "REM_CAPTURE"
@@ -303,6 +354,7 @@ class ReminderAgent:
         )
 
     def createReminder(self, reminder):
+        """Vuelve a validar y crea el recordatorio; solo confirma el éxito si Brain responde."""
         validation = self.validateReminder(reminder)
         if not validation["valid"]:
             model_parms = self.chatGPTResponse["ModelParms"]
@@ -341,6 +393,7 @@ class ReminderAgent:
         return result
 
     def handle_cancel_state(self):
+        """Cancela por ID explícito; si falta, pide el identificador en lugar de adivinarlo."""
         model_parms = self.chatGPTResponse["ModelParms"]
         model_parms["Validado"] = "No"
         model_parms["Estado"] = "REM_CAPTURE"
@@ -349,10 +402,16 @@ class ReminderAgent:
         reminder_id = str(reminder.get("ReminderId") or "").strip()
         if not reminder_id:
             match = re.search(
-                r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{8}-[A-Za-z0-9-]{4,}|[A-Za-z0-9_-]{8,}|[0-9]+)(?![A-Za-z0-9])",
+                r"\b(?:id|identificador|n[uú]mero)\s*[:=]?\s*"
+                r"(?:[A-Za-z0-9_-]{8,}|[0-9]+)\b",
                 self.userMessageText,
+                re.IGNORECASE,
             )
-            reminder_id = match.group(0) if match else ""
+            if match:
+                reminder_id = re.search(
+                    r"(?:[A-Za-z0-9_-]{8,}|[0-9]+)\s*$",
+                    match.group(0),
+                ).group(0)
         if not reminder_id:
             self.set_message("Indica el ID del recordatorio que quieres cancelar.")
             return
@@ -372,15 +431,18 @@ class ReminderAgent:
             self.set_message("No se ha encontrado ese recordatorio.")
 
     def should_end_conversation_after_create(self, created_result):
+        """Indica si se cierra la conversación tras una creación satisfactoria."""
         return True
 
     def set_message(self, text, voice_text=None):
+        """Actualiza en el estado los mensajes de pantalla y voz."""
         message_text = (text or "").strip() or "Indicame que necesitas."
         message_voice = (voice_text or message_text).strip() or message_text
         self.chatGPTResponse["Message_text"] = message_text
         self.chatGPTResponse["Message_voice"] = message_voice
 
     def build_result(self):
+        """Devuelve la respuesta final, el estado persistido y si debe cerrarse la conversación."""
         reply = (self.chatGPTResponse.get("Message_text") or "").strip()
         voice_reply = (self.chatGPTResponse.get("Message_voice") or reply).strip() or reply
         return {

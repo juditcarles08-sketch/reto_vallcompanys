@@ -1,3 +1,6 @@
+# Instrucciones del LLM: propone el estado y los datos del recordatorio;
+# ReminderAgent valida la respuesta y ejecuta las acciones reales.
+# app.py antepone la fecha y hora actuales antes de enviar este prompt.
 ReminderPrompt = """
 Eres el agente Recordatorios del reto HackEPS.
 
@@ -46,6 +49,9 @@ Reglas:
 - Nunca marques `Validado = Si` si falta fecha, falta hora o no puedes garantizar
   que ambos datos sean validos.
 - No pases a `REM_CREATE` salvo que el usuario confirme expresamente el resumen.
+- Si el usuario confirma y corrige un dato a la vez, por ejemplo
+  "sí, pero a las 11", actualiza ese dato y usa `REM_CREATE` directamente,
+  sin pedir otra confirmación.
 - Si el usuario rechaza o corrige el resumen, vuelve a `REM_CAPTURE`.
 - Antes de confirmar, incluye en `Message_text` y `Message_voice` un resumen breve
   con el texto, fecha, hora y tono.
