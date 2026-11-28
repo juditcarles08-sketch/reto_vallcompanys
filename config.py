@@ -20,7 +20,7 @@ LOCAL_PORT = 5000
 # Cuando cambie ngrok, vuelve a ejecutar /register para actualizar Usuarios.EndpointUrl en brain.
 # NECESARIO MODIFICAR
 # IMPORTANTE!!! no os olvidéis de poner el /agent despues de la url publica, ejemplo: https://5bc6-147-161-191-26.ngrok-free.app/agent
-PUBLIC_ENDPOINT_URL = https://connected-pointed-ferris.ngrok-free.dev/agent
+PUBLIC_ENDPOINT_URL = "https://connected-pointed-ferris.ngrok-free.dev/agent"
 
 # Si True, intenta registrar automaticamente el agente al arrancar
 # NO TOCAR
