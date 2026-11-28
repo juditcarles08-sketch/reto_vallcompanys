@@ -7,6 +7,7 @@ Run locally:
 """
 
 import logging
+import re
 from datetime import datetime
 from urllib.parse import urljoin
 
@@ -242,6 +243,22 @@ def handle_generic_agent(selected_agent):
     }
 
 
+def is_pedido_intent(user_text):
+    """Detecta una solicitud directa de pedido, no una alarma que lo mencione."""
+    normalized_text = (user_text or "").strip().lower()
+    if re.search(r"\b(?:recordatorio|alarma)\b", normalized_text):
+        return False
+
+    return bool(
+        re.search(
+            r"\b(?:quiero|necesito|hacer|crear|preparar|realizar|tramitar)"
+            r"\b.{0,50}\bpedidos?\b",
+            normalized_text,
+        )
+        or re.search(r"\b(?:quiero|necesito)\b.{0,30}\bpedir\s+pienso\b", normalized_text)
+    )
+
+
 def handle_agent_request(payload):
     user_text = (payload.get("user_text") or "").strip()
     selected_agent = (payload.get("selected_agent") or "").strip()
@@ -249,6 +266,16 @@ def handle_agent_request(payload):
         return {"reply": "No he recibido texto del usuario."}
     if not selected_agent:
         return {"reply": "No he recibido selected_agent desde brain."}
+
+    # Si el usuario cambia claramente a crear un pedido, inicia ese agente
+    # con su propio estado en vez de enviar la petición al agente Recordatorios.
+    if selected_agent == "Recordatorios" and is_pedido_intent(user_text):
+        logger.info("Cambio de intención: Recordatorios -> PedidoPienso")
+        pedido_payload = dict(payload)
+        pedido_payload["selected_agent"] = "PedidoPienso"
+        pedido_payload["agent"] = "PedidoPienso"
+        pedido_payload["previous_state"] = None
+        return handle_pedido_pienso(pedido_payload)
 
     if selected_agent == "PedidoPienso":
         return handle_pedido_pienso(payload)
