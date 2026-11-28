@@ -415,6 +415,27 @@ Sobre piensos secundarios:
 - pero si decidís implementarlos, la cantidad pedida debe comprobarse contra la etapa que corresponda a ese pienso secundario dentro del programa de alimentación
 - no debería aceptarse un pienso secundario de forma ciega solo por existir en la tabla `Piensos`
 
+## Mejoras opcionales implementadas
+
+Esta plantilla incluye también estas mejoras:
+
+- `PP_INFO_FEEDS` consulta el catálogo de piensos. La disponibilidad real se valida
+  después contra la granja y su programa.
+- En granjas `ENGORDE`, el resumen informa de la etapa actual, el pienso principal y
+  los kilos pendientes de esa etapa. Los piensos secundarios se validan contra su
+  etapa y su cantidad pendiente.
+- La fecha de entrega usa la hora de España y el corte de las `13:00`. Si el usuario
+  indica una fecha, se conserva si es laborable; las fechas de fin de semana se
+  ajustan según el corte. También se entienden fechas como «mañana» o «día 25».
+- Las solicitudes superiores a `27000` kg se dividen en el menor número de pedidos
+  que respete el máximo por pedido y la capacidad de cada silo. Cada pedido debe
+  seguir cumpliendo el mínimo de `5000` kg y el programa de alimentación. Si no
+  existe una división válida, se pide corregir los datos.
+- El agente muestra un único resumen y pide confirmar el conjunto. Brain crea cada
+  pedido mediante una llamada independiente; si una llamada falla tras crear alguna
+  parte, se informan los identificadores conocidos y no se reintenta automáticamente
+  para evitar duplicados.
+
 ## Estados principales
 
 - `PP_WAITING_REQUEST`

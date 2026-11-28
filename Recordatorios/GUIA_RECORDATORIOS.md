@@ -223,6 +223,17 @@ encargan de mostrar y reproducir el recordatorio creado cuando llegue su momento
 - `REM_EXIT`
   El usuario quiere salir del agente. Este estado debe terminar la conversación activa del agente.
 
+## Mejoras opcionales implementadas
+
+- Se pueden consultar los cinco recordatorios activos más recientes y cancelar un
+  recordatorio si el usuario indica su identificador.
+- Se interpretan fechas relativas como «mañana a las nueve», «pasado mañana» y
+  duraciones como «en diez minutos», usando la hora local de España.
+- Expresiones como «esta tarde» sin una hora concreta no inventan una hora: el agente
+  conserva la fecha y pregunta la hora exacta.
+- Toda creación sigue mostrando un resumen y requiere confirmación explícita. Si Brain
+  no confirma la operación, el agente no anuncia que se haya creado.
+
 ## Cierre de conversación
 
 Mientras siga activa la conversación, el usuario continúa en este agente. Cuando

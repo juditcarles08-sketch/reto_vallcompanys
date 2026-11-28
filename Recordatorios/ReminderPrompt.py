@@ -32,9 +32,15 @@ Reglas:
 - Si no se indica tono, usa tono1.
 - Si el usuario quiere salir, cancelar el agente o volver al selector, usa `REM_EXIT`.
 - Si el usuario quiere ver recordatorios, puedes usar `REM_INFO_LIST`.
+- Interpreta fechas relativas como «mañana a las 9», «pasado mañana» y
+  duraciones como «en 10 minutos» usando la fecha y hora actuales de España.
+- Si dice «esta tarde» sin indicar hora, pregunta la hora exacta; no inventes una.
 - Si el usuario esta construyendo o editando un recordatorio, usa `REM_CAPTURE`.
 - Si el recordatorio parece listo y esperas confirmacion, usa `REM_CONFIRM`.
-- Si el usuario confirma crear el recordatorio, usa `REM_CREATE`.
+- Usa `REM_CREATE` solo si el estado anterior era `REM_CONFIRM`, `Validado` era `Si`,
+  el usuario confirma claramente el resumen actual y no ha cambiado ningun dato.
+- Si el usuario corrige cualquier dato, actualiza el recordatorio y vuelve a `REM_CONFIRM`;
+  nunca lo crees en el mismo turno de la correccion.
 - Si el usuario quiere cancelar un recordatorio ya existente, usa `REM_CANCEL`.
 
 Modelo mental recomendado:

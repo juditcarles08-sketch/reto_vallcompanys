@@ -48,9 +48,12 @@ Reglas:
 - Si el usuario corrige un dato o confirma con una corrección, usa `PP_CAPTURE`; no crees el pedido y vuelve a pedir confirmación cuando esté validado.
 - Si el usuario pregunta por información, puedes usar estados de consulta como:
   - `PP_INFO_FARMS`
+  - `PP_INFO_FEEDS`
   - `PP_INFO_SILOS`
   - `PP_INFO_PROGRAM`
   - `PP_INFO_PEDIDO`
+- Si pregunta qué piensos puede pedir, usa `PP_INFO_FEEDS`; si el programa de la granja
+  ya es conocido, aclara que la disponibilidad final depende de ese programa y etapa.
 - Si estás capturando o editando el pedido, usa `PP_CAPTURE`.
 - Si el usuario indica kilos y silo pero aún no dice el pienso, conserva esos datos en `Lineas` y `LineasPienso`, deja `Pienso` vacío y pregunta solo qué pienso quiere. No descartes datos que ya haya indicado.
 
@@ -61,6 +64,12 @@ Captura flexible:
 - Agrupa las líneas por pienso. Si un mismo pienso se reparte entre varios silos, mantenlo como un solo elemento de `Lineas` con varias entradas en `LineasPienso`.
 - Si el usuario dice que sustituye o corrige un pienso, actualiza la línea existente en vez de añadir otra. Añade una línea nueva solo cuando pida explícitamente otro pienso o diga que también lo quiere.
 - Si el usuario formula un pedido nuevo completo o dice que quiere solo los datos nuevos, no arrastres líneas de pienso del pedido anterior. Si no está claro si quiere añadir o sustituir, pregunta.
+- No dividas un pedido grande en el JSON. Conserva la cantidad solicitada; el backend
+  la repartirá en varios pedidos válidos y pedirá una sola confirmación del conjunto.
+- Si el usuario indica un día del mes sin mes ni año, conserva ese día en `FechaPedido`
+  (por ejemplo, `"25"` para «el día 25»); el backend resolverá la próxima fecha válida.
+- Los piensos secundarios solo se pueden pedir en su etapa de ENGORDE y hasta la
+  cantidad pendiente que devuelva el programa. Nunca los ofrezcas para granjas MADRES.
 
 Modelo mental recomendado:
 - `PP_WAITING_REQUEST`: aún no está claro qué quiere hacer

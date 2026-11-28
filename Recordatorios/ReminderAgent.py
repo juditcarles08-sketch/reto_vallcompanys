@@ -1,5 +1,8 @@
 import re
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta
+
+from time_utils import spain_now
 
 
 class ReminderAgent:
@@ -116,26 +119,19 @@ class ReminderAgent:
             state = "REM_WAITING_REQUEST"
         model_parms["Estado"] = state
         model_parms["Validado"] = "No"
+        if state in {"REM_CAPTURE", "REM_CONFIRM", "REM_CREATE"}:
+            self._apply_natural_schedule(normalized)
 
-        previous_params = (
-            self.prevState.get("ModelParms", {})
-            if isinstance(self.prevState, dict)
-            else {}
-        )
-        if not isinstance(previous_params, dict):
-            previous_params = {}
-        # Acepta una corrección de hora dentro de una confirmación afirmativa
-        # sin pedir al usuario que confirme el resumen una segunda vez.
         if (
             previous_params.get("Estado") == "REM_CONFIRM"
-            and re.search(r"\b(?:si|sí)\b", self.userMessageText, re.IGNORECASE)
-            and re.search(r"\b(?:pero|cambi[a-z]*|pon[a-z]*|ajust[a-z]*)\b", self.userMessageText, re.IGNORECASE)
+            and self._has_affirmative_prefix()
+            and self._contains_correction()
         ):
             corrected_time = self.extract_corrected_time(self.userMessageText)
             if corrected_time:
                 normalized["Hora"] = corrected_time
-                model_parms["Estado"] = "REM_CREATE"
-                state = "REM_CREATE"
+                model_parms["Estado"] = "REM_CONFIRM"
+                state = "REM_CONFIRM"
 
         if state == "REM_EXIT":
             self.set_message(
@@ -166,39 +162,22 @@ class ReminderAgent:
 
             model_parms["Validado"] = "Si"
             if state == "REM_CREATE":
-                previous_params = (
-                    self.prevState.get("ModelParms", {})
-                    if isinstance(self.prevState, dict)
-                    else {}
+                previous_reminder = previous_params.get("Reminder")
+                confirmed_previous_summary = (
+                    previous_params.get("Estado") == "REM_CONFIRM"
+                    and previous_params.get("Validado") == "Si"
+                    and isinstance(previous_reminder, dict)
+                    and self._reminders_equal(normalized, previous_reminder)
+                    and self._is_explicit_confirmation()
                 )
-                if not isinstance(previous_params, dict):
-                    previous_params = {}
-                if previous_params.get("Estado") != "REM_CONFIRM":
+                if not confirmed_previous_summary:
                     model_parms["Estado"] = "REM_CONFIRM"
-                    model_parms["Validado"] = "Si"
-                    scheduled_text = result["scheduled_at"]
-                    text = normalized["Texto"] or "Alarma sin texto"
-                    self.set_message(
-                        f"Resumen: {text}. Fecha y hora: {scheduled_text}. "
-                        f"Tono: {normalized['Tono']}. Confirma para crearlo.",
-                        f"{text}. El {scheduled_text}. Confirma para crearlo.",
-                    )
+                    self._set_confirmation_message(normalized, result["scheduled_at"])
             elif state == "REM_CONFIRM":
-                scheduled_text = result["scheduled_at"]
-                text = normalized["Texto"] or "Alarma sin texto"
-                self.set_message(
-                    f"Resumen: {text}. Fecha y hora: {scheduled_text}. "
-                    f"Tono: {normalized['Tono']}. Confirma para crearlo.",
-                    f"{text}. El {scheduled_text}. Confirma para crearlo.",
-                )
+                self._set_confirmation_message(normalized, result["scheduled_at"])
             else:
                 model_parms["Estado"] = "REM_CONFIRM"
-                scheduled_text = result["scheduled_at"]
-                text = normalized["Texto"] or "Alarma sin texto"
-                self.set_message(
-                    f"Resumen: {text}. Fecha y hora: {scheduled_text}. "
-                    f"Tono: {normalized['Tono']}. Confirma para continuar.",
-                )
+                self._set_confirmation_message(normalized, result["scheduled_at"])
 
     def processResponse(self):
         """Ejecuta la acción correspondiente al estado ya validado."""
@@ -218,21 +197,104 @@ class ReminderAgent:
             self.handle_cancel_state()
             return
         if state == "REM_CREATE":
-            # La creación queda bloqueada si la validación previa no fue satisfactoria.
-            if model_parms.get("Validado") != "Si":
-                model_parms["Estado"] = "REM_CAPTURE"
-                self.set_message(
-                    "No puedo crear el recordatorio porque los datos no estan validados.",
-                    "Los datos no estan validados.",
-                )
-                return
             reminder = model_parms.get("Reminder")
-            if not isinstance(reminder, dict):
+            previous_params = self.prevState.get("ModelParms", {})
+            if not isinstance(previous_params, dict):
+                previous_params = {}
+            previous_reminder = previous_params.get("Reminder")
+            confirmed_previous_summary = (
+                previous_params.get("Estado") == "REM_CONFIRM"
+                and previous_params.get("Validado") == "Si"
+                and model_parms.get("Validado") == "Si"
+                and isinstance(reminder, dict)
+                and isinstance(previous_reminder, dict)
+                and self._reminders_equal(reminder, previous_reminder)
+                and self._is_explicit_confirmation()
+            )
+            if not confirmed_previous_summary:
+                model_parms["Estado"] = "REM_CONFIRM"
+                if isinstance(reminder, dict):
+                    result = self.validateReminder(reminder)
+                    if result["valid"]:
+                        model_parms["Validado"] = "Si"
+                        self._set_confirmation_message(reminder, result["scheduled_at"])
+                        return
                 model_parms["Estado"] = "REM_CAPTURE"
                 model_parms["Validado"] = "No"
-                self.set_message("Faltan los datos del recordatorio.")
+                self.set_message("Revisa los datos del recordatorio antes de confirmarlo.")
                 return
+
             self.createReminder(reminder)
+
+    def _normalized_user_text(self):
+        text = unicodedata.normalize("NFD", self.userMessageText.lower())
+        text = "".join(char for char in text if not unicodedata.combining(char))
+        return " ".join(re.sub(r"[^\w\s]", " ", text).split())
+
+    def _has_affirmative_prefix(self):
+        return bool(
+            re.match(
+                r"^(?:si|vale|de acuerdo|confirmo|adelante|correcto|perfecto|claro|ok|okay|hazlo|crealo)\b",
+                self._normalized_user_text(),
+            )
+        )
+
+    def _contains_correction(self):
+        return bool(
+            re.search(
+                r"\b(?:pero|cambi\w*|pon\w*|ajust\w*|modific\w*|corrig\w*)\b",
+                self._normalized_user_text(),
+            )
+        )
+
+    def _is_explicit_confirmation(self):
+        return self._normalized_user_text() in {
+            "si",
+            "si confirmo",
+            "si confirmo el recordatorio",
+            "si adelante",
+            "si hazlo",
+            "si crealo",
+            "si correcto",
+            "si perfecto",
+            "si por favor",
+            "si esta bien",
+            "si confirmo por favor",
+            "vale",
+            "vale adelante",
+            "de acuerdo",
+            "de acuerdo confirmo",
+            "de acuerdo por favor",
+            "confirmo",
+            "confirmado",
+            "adelante",
+            "correcto",
+            "perfecto",
+            "claro",
+            "claro que si",
+            "ok",
+            "okay",
+            "hazlo",
+            "crealo",
+            "crea el recordatorio",
+            "esta bien",
+            "por supuesto",
+        }
+
+    @staticmethod
+    def _reminders_equal(left, right):
+        return all(
+            str(left.get(key) or "").strip() == str(right.get(key) or "").strip()
+            for key in ("Texto", "Fecha", "Hora", "Tono")
+        )
+
+    def _set_confirmation_message(self, reminder, scheduled_text):
+        text = reminder["Texto"] or "Alarma sin texto"
+        self.set_message(
+            f"Resumen: {text}. Fecha y hora: {scheduled_text}. "
+            f"Tono: {reminder['Tono']}. Confirma para crearlo.",
+            f"{text}. El {scheduled_text}. Confirma para crearlo.",
+        )
 
     def validateReminder(self, reminder):
         """Comprueba fecha y hora reales, futuro y tono; devuelve la fecha normalizada."""
@@ -282,7 +344,8 @@ class ReminderAgent:
             parsed_time.minute,
             parsed_time.second,
         )
-        if scheduled <= datetime.now():
+        now = spain_now().replace(tzinfo=None)
+        if scheduled <= now:
             return self._validation_error(
                 "La fecha y hora deben quedar en el futuro."
             )
@@ -296,7 +359,9 @@ class ReminderAgent:
 
         return {
             "valid": True,
-            "scheduled_at": scheduled.strftime("%Y-%m-%d %H:%M"),
+            "scheduled_at": scheduled.strftime(
+                "%Y-%m-%d %H:%M:%S" if parsed_time.second else "%Y-%m-%d %H:%M"
+            ),
             "datetime": scheduled,
         }
 
@@ -320,6 +385,128 @@ class ReminderAgent:
         if hour > 23:
             return ""
         return f"{hour:02d}:{minutes:02d}"
+
+    def _apply_natural_schedule(self, reminder):
+        parsed = self._parse_natural_schedule(self.userMessageText)
+        if parsed is None:
+            return
+        requested_date, requested_time = parsed
+        if requested_date is not None:
+            reminder["Fecha"] = requested_date.strftime("%d-%m-%Y")
+        if requested_time is not None:
+            reminder["Hora"] = requested_time.strftime(
+                "%H:%M:%S" if requested_time.second else "%H:%M"
+            )
+        elif re.search(r"\besta\s+(?:tarde|noche)\b", self._normalized_user_text()):
+            reminder["Hora"] = ""
+
+    def _parse_natural_schedule(self, text):
+        normalized = unicodedata.normalize("NFD", str(text or "").lower())
+        normalized = "".join(
+            char for char in normalized if not unicodedata.combining(char)
+        )
+        normalized = " ".join(re.sub(r"[^\w\s:.]", " ", normalized).split())
+        if not normalized:
+            return None
+
+        now = spain_now()
+        quantity_words = {
+            "un": 1,
+            "uno": 1,
+            "una": 1,
+            "dos": 2,
+            "tres": 3,
+            "cuatro": 4,
+            "cinco": 5,
+            "seis": 6,
+            "siete": 7,
+            "ocho": 8,
+            "nueve": 9,
+            "diez": 10,
+            "once": 11,
+            "doce": 12,
+            "quince": 15,
+            "veinte": 20,
+            "treinta": 30,
+            "cuarenta": 40,
+            "cincuenta": 50,
+            "sesenta": 60,
+            "media": 30,
+        }
+        duration_match = re.search(
+            r"\b(?:en|dentro de|de aqui(?:\s+a)?)\s+(\d+|[a-z]+)\s+"
+            r"(segundos?|minutos?|horas?|dias?)\b",
+            normalized,
+        )
+        if duration_match:
+            quantity_text, unit = duration_match.groups()
+            quantity = (
+                int(quantity_text)
+                if quantity_text.isdigit()
+                else quantity_words.get(quantity_text)
+            )
+            if quantity is None or quantity <= 0:
+                return None
+            if unit.startswith("segundo"):
+                target = now + timedelta(seconds=quantity)
+            elif unit.startswith("minuto"):
+                target = now + timedelta(minutes=quantity)
+            elif unit.startswith("hora"):
+                target = now + timedelta(hours=quantity)
+            else:
+                target = now + timedelta(days=quantity)
+            return target.date(), target.timetz().replace(tzinfo=None)
+
+        if re.search(r"\bpasado\s+manana\b", normalized):
+            requested_date = now.date() + timedelta(days=2)
+        elif re.search(r"\besta\s+manana\b", normalized):
+            requested_date = now.date()
+        elif re.search(r"\bmanana\b", normalized):
+            requested_date = now.date() + timedelta(days=1)
+        elif re.search(r"\bhoy\b|\besta\s+(?:tarde|noche)\b", normalized):
+            requested_date = now.date()
+        else:
+            return None
+
+        hours = {
+            "una": 1,
+            "uno": 1,
+            "dos": 2,
+            "tres": 3,
+            "cuatro": 4,
+            "cinco": 5,
+            "seis": 6,
+            "siete": 7,
+            "ocho": 8,
+            "nueve": 9,
+            "diez": 10,
+            "once": 11,
+            "doce": 12,
+        }
+        time_match = re.search(
+            r"\b(?:a\s+las|las)\s+(\d{1,2}|[a-z]+)"
+            r"(?:\s*[:.]\s*([0-5]\d))?\b",
+            normalized,
+        )
+        hour = minute = None
+        if time_match:
+            hour_text, minute_text = time_match.groups()
+            hour = int(hour_text) if hour_text.isdigit() else hours.get(hour_text)
+            minute = int(minute_text or 0)
+        else:
+            clock_match = re.search(r"\b(\d{1,2}):([0-5]\d)\b", normalized)
+            if clock_match:
+                hour, minute = map(int, clock_match.groups())
+
+        if hour is None:
+            return requested_date, None
+        if hour > 23:
+            return requested_date, None
+        if re.search(r"\b(?:tarde|noche)\b", normalized) and 1 <= hour <= 11:
+            hour += 12
+        elif re.search(r"\bmanana\b", normalized) and hour == 12:
+            hour = 0
+        return requested_date, datetime(2000, 1, 1, hour, minute).time()
 
     def handle_info_state(self):
         """Consulta los recordatorios activos y prepara un resumen para el usuario."""

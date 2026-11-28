@@ -7,7 +7,6 @@ Run locally:
 """
 
 import logging
-from datetime import datetime
 from urllib.parse import urljoin
 
 import requests
@@ -27,6 +26,7 @@ from config import (
     LOCAL_PORT,
     PUBLIC_ENDPOINT_URL,
 )
+from time_utils import spain_now
 
 
 app = Flask(__name__)
@@ -185,7 +185,7 @@ def run_llm_agent(agent, prompt_text):
             "agent_state": agent.prevState,
         }
 
-    current_datetime_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    current_datetime_text = spain_now().strftime("%Y-%m-%d %H:%M:%S")
     prompt_with_current_time = (
         f"Fecha y hora actual: {current_datetime_text}\n\n"
         f"{prompt_text}"
