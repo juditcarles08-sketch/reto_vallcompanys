@@ -18,3 +18,5 @@ compile_stderr_bg.txt
 *.old
 Thumbs.db
 .DS_Store
+config.py
+config.py
