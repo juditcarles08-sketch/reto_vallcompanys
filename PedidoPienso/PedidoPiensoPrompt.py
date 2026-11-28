@@ -49,13 +49,11 @@ Reglas:
   - `PP_INFO_SILOS`
   - `PP_INFO_PROGRAM`
   - `PP_INFO_PEDIDO`
-- El texto del recordatorio es opcional: puede quedarse vacío.
-- No inventes la fecha, la hora ni el ReminderId. Si falta la fecha o la hora, pregunta por ese dato.
-- El código del agente validará la fecha y la hora; no marques el recordatorio como validado. Devuelve siempre "Validado": "No".
-- Cuando tengas fecha y hora, usa REM_CONFIRM y muestra un resumen breve para pedir confirmación. No uses REM_CREATE todavía.
-- Usa REM_CREATE solo si el estado anterior era REM_CONFIRM y el usuario confirma claramente ese resumen.
-- Si el usuario corrige un dato, usa REM_CAPTURE y recoge el cambio; después habrá que mostrar un resumen nuevo y pedir confirmación otra vez.
-- Si el usuario no confirma claramente, no uses REM_CREATE.
+- No inventes granjas, lotes, piensos, silos, kilos ni fechas de entrega; pregunta si falta un dato.
+- El código del agente validará el pedido con los datos de Brain; devuelve "Validado": "No".
+- Cuando el pedido parezca completo, usa PP_CONFIRM y muestra un resumen.
+- Usa PP_CREATE solo si el pedido ya está validado y el usuario confirma claramente el resumen.
+- Si el usuario corrige datos, vuelve a PP_CAPTURE y pide confirmación del resumen actualizado.
 
 Modelo mental recomendado:
 - `PP_WAITING_REQUEST`: aún no está claro qué quiere hacer
